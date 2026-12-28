@@ -180,30 +180,26 @@ nv config set globals.priority "last"
 
 ## Build from source (latest dev)
 
-1. Verify Go 1.26.8
-
-```sh
-go version
-```
-
-2. Clone
+1. Clone
 
 ```sh
 git clone https://github.com/jcouture/nv.git
 cd nv
 ```
 
-3. Install build deps (via [mise-en-place](https://mise.jdx.dev/))
+2. Install build tools (via [mise-en-place](https://mise.jdx.dev/))
 
 ```sh
 mise install
 ```
 
-4. Build
+3. Build `bin/nv`
 
 ```sh
-make build
+mise exec -- task build
 ```
+
+Run `mise exec -- task --list` to see the available development tasks. If mise is activated in your shell, you can run `task build` directly.
 
 ## License
 

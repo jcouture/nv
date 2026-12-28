@@ -1,0 +1,176 @@
+version: '3'
+
+# Run tasks with `mise exec -- task <name>` unless mise is shell-activated.
+# Override variables on the CLI, e.g. `task build BIN_DIR=dist`.
+
+env:
+  GOCACHE: '{{.ROOT_DIR}}/.gocache'
+
+vars:
+  APP: nv
+  MAIN_PKG: ./cmd/nv
+  BIN_DIR: bin
+  TEST_PKGS: ./...
+  VERSION:
+    sh: git describe --tags --always --dirty 2>/dev/null || echo dev
+  COMMIT:
+    sh: git rev-parse --short HEAD 2>/dev/null || echo none
+  LDFLAGS: '-X github.com/jcouture/nv/internal/cli.Version={{.VERSION}} -X github.com/jcouture/nv/internal/cli.Commit={{.COMMIT}}'
+
+  # Project-specific variables
+  FUZZ_PKGS: ./...
+  FUZZTIME: 30s
+
+tasks:
+  default:
+    desc: List available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  build:
+    desc: Build a static Go binary
+    cmds:
+      - mkdir -p {{.BIN_DIR}}
+      - CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags '{{.LDFLAGS}}' -o {{.BIN_DIR}}/{{.APP}} {{.MAIN_PKG}}
+
+  test:
+    desc: Run Go tests with race detector and coverage
+    cmds:
+      - gotestsum --format=testdox -- -race -covermode=atomic -coverprofile=coverage.out {{.TEST_PKGS}}
+      - go tool cover -func=coverage.out
+
+  fmt:
+    desc: Format and simplify Go files (writes changes)
+    cmds:
+      - find . -type f -name '*.go' -not -path './.git/*' -not -path './vendor/*' -exec gofmt -s -w {} +
+
+  fmt-check:
+    desc: Fail if Go files require formatting (read-only)
+    cmds:
+      - |
+        files=$(find . -type f -name '*.go' -not -path './.git/*' -not -path './vendor/*' -exec gofmt -s -l {} +)
+        if [ -n "$files" ]; then
+          printf 'Files needing formatting:\n%s\n' "$files"
+          exit 1
+        fi
+
+  fix:
+    desc: Apply Go automated fixes (writes changes)
+    cmds:
+      - go fix ./...
+
+  vet:
+    desc: Run Go vet
+    cmds:
+      - go vet ./...
+
+  tidy:
+    desc: Reconcile go.mod and go.sum (no upgrades)
+    cmds:
+      - go mod tidy -v
+
+  tidy-check:
+    desc: Verify go.mod and go.sum are tidy (read-only)
+    cmds:
+      - go mod tidy -diff
+
+  gosec:
+    desc: Run gosec security analysis
+    cmds:
+      - gosec ./...
+
+  vulncheck:
+    desc: Run govulncheck
+    cmds:
+      - govulncheck ./...
+
+  osv:
+    desc: Scan dependencies with OSV-Scanner
+    cmds:
+      - osv-scanner scan source -r .
+
+  zizmor:
+    desc: Audit GitHub Actions workflows
+    cmds:
+      - zizmor .github/workflows
+
+  actions-check:
+    desc: Check GitHub Actions for updates
+    cmds:
+      - actup --check
+
+  update-go-deps:
+    desc: Upgrade Go dependencies and tidy
+    cmds:
+      - go get -u ./...
+      - go mod tidy -v
+
+  update-actions:
+    desc: Update GitHub Actions references using actup
+    cmds:
+      - actup
+
+  update-deps:
+    desc: Update Go and GitHub Actions dependencies
+    cmds:
+      - task: update-go-deps
+      - task: update-actions
+
+  check:
+    aliases: [precommit]
+    desc: Run quality, test, and security checks
+    cmds:
+      - task: fmt-check
+      - task: tidy-check
+      - task: vet
+      - task: test
+      - task: gosec
+      - task: vulncheck
+      - task: osv
+      - task: zizmor
+
+  clean:
+    desc: Remove generated binaries and coverage (preserves .gocache)
+    cmds:
+      - rm -rf {{.BIN_DIR}} dist
+      - rm -f coverage.out
+
+  version:
+    desc: Print Git-derived version
+    silent: true
+    cmds:
+      - echo {{.VERSION}}
+
+  tag:
+    desc: Create a signed annotated semver tag (usage - task tag -- vX.Y.Z)
+    cmds:
+      - |
+        version="{{.CLI_ARGS}}"
+        if [ -z "$version" ]; then
+          echo "Usage: task tag -- vX.Y.Z" >&2
+          exit 2
+        fi
+        echo "Creating tag $version"
+        git tag -a "$version" -s -m "Release $version"
+        echo "Created $version"
+
+  release-snapshot:
+    desc: Build local release artifacts without publishing
+    cmds:
+      - goreleaser release --snapshot --clean --skip=sign
+
+  # Project-specific tasks
+
+  fuzz:
+    desc: Run each discovered fuzz target for FUZZTIME
+    cmds:
+      - |
+        packages=$(go list {{.FUZZ_PKGS}}) || exit 1
+        for pkg in $packages; do
+          names=$(go test "$pkg" -list '^Fuzz' | grep '^Fuzz' || true)
+          for name in $names; do
+            echo "Fuzzing $pkg ($name)"
+            go test "$pkg" -run '^$' -fuzz "^${name}$" -fuzztime {{.FUZZTIME}} || exit 1
+          done
+        done
