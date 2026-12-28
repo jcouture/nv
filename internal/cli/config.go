@@ -185,7 +185,7 @@ func newConfigEditCmd() *cobra.Command {
 			if len(parts) == 0 {
 				return fmt.Errorf("invalid $EDITOR value")
 			}
-			cmdEditor := exec.Command(parts[0], append(parts[1:], path)...) // #nosec G204 -- editor command is explicitly provided by the user via $EDITOR.
+			cmdEditor := exec.Command(parts[0], append(parts[1:], path)...) // #nosec G204 G702 -- $EDITOR intentionally selects the executable; the config path is passed as a separate argument without a shell.
 			cmdEditor.Stdin = os.Stdin
 			cmdEditor.Stdout = os.Stdout
 			cmdEditor.Stderr = os.Stderr
